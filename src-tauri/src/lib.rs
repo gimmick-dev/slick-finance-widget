@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WindowEvent,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -103,15 +104,18 @@ pub struct WidgetSettingsPatch {
 pub struct AppSettings {
     #[serde(default)]
     pub lock_all_widgets: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub start_with_computer: bool,
+    #[serde(default)]
+    pub autostart_initialized: bool,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             lock_all_widgets: false,
-            start_with_computer: false,
+            start_with_computer: true,
+            autostart_initialized: false,
         }
     }
 }
@@ -500,6 +504,58 @@ fn import_backup(
     Ok(backup)
 }
 
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn spawn_saved_widgets(app: &AppHandle) {
+    let mut widgets = read_widgets_unlocked(app);
+    if clamp_widgets_to_monitors(app, &mut widgets) {
+        let _ = write_widgets_unlocked(app, &widgets);
+    }
+
+    for widget in widgets {
+        if app.get_webview_window(&widget.id).is_some() {
+            continue;
+        }
+        let width = widget.width.max(160.0);
+        let height = widget.height.max(96.0);
+        let x = widget.x.unwrap_or(120.0);
+        let y = widget.y.unwrap_or(120.0);
+        let url_path = PathBuf::from(format!(
+            "index.html?widget=1&symbol={}",
+            encode_query_component(&widget.symbol)
+        ));
+
+        if let Ok(win) = WebviewWindowBuilder::new(app, &widget.id, WebviewUrl::App(url_path))
+            .title(&widget.symbol)
+            .inner_size(width, height)
+            .min_inner_size(160.0, 96.0)
+            .position(x, y)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(widget.always_on_top)
+            .skip_taskbar(true)
+            .resizable(true)
+            .shadow(false)
+            .focused(false)
+            .build()
+        {
+            let _ = win.set_size(LogicalSize::new(width, height));
+            let _ = win.set_position(LogicalPosition::new(x, y));
+            let _ = win.set_always_on_top(widget.always_on_top);
+        }
+    }
+}
+
 fn show_control_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -541,6 +597,9 @@ fn fit_main_window_to_screen(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_control_window(app);
+        }))
         .manage(StoreLock(Mutex::new(())))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
@@ -551,6 +610,7 @@ pub fn run() {
         ))
         .setup(|app| {
             fit_main_window_to_screen(app.handle());
+            spawn_saved_widgets(app.handle());
 
             if std::env::args().any(|a| a == "--autostart") {
                 if let Some(win) = app.get_webview_window("main") {
@@ -589,10 +649,33 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let app = window.app_handle();
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    let has_widgets = app
+                        .webview_windows()
+                        .keys()
+                        .any(|label| label.starts_with("widget-"));
+                    if has_widgets {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        app.exit(0);
+                    }
+                }
+            } else if window.label().starts_with("widget-") {
+                if let WindowEvent::Destroyed = event {
+                    let other_widgets_open = app
+                        .webview_windows()
+                        .keys()
+                        .any(|label| label.starts_with("widget-") && label != window.label());
+                    let main_visible = app
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    if !other_widgets_open && !main_visible {
+                        app.exit(0);
+                    }
                 }
             }
         })

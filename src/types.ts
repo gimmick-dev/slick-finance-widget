@@ -34,6 +34,7 @@ export interface WidgetConfig extends WidgetSettings {
 export interface AppSettings {
   lockAllWidgets: boolean;
   startWithComputer: boolean;
+  autostartInitialized?: boolean;
 }
 
 export interface WidgetRect {
@@ -106,5 +107,6 @@ export const DEFAULT_WIDGET_SETTINGS: WidgetSettings = {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   lockAllWidgets: false,
-  startWithComputer: false,
+  startWithComputer: true,
+  autostartInitialized: false,
 };

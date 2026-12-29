@@ -462,12 +462,17 @@ export function WidgetView({ symbol }: WidgetViewProps) {
 
     const win = getCurrentWindow();
     try {
+      const [pos, size, scale] = await Promise.all([
+        win.outerPosition(),
+        win.outerSize(),
+        win.scaleFactor(),
+      ]);
       await updateWidgetBounds(
         win.label,
-        session.lastAppliedX / session.scale,
-        session.lastAppliedY / session.scale,
-        session.lastAppliedW / session.scale,
-        session.lastAppliedH / session.scale
+        pos.x / scale,
+        pos.y / scale,
+        size.width / scale,
+        size.height / scale
       );
     } catch {
       // Ignore transient persistence errors
@@ -619,7 +624,7 @@ export function WidgetView({ symbol }: WidgetViewProps) {
     "--widget-text": settings.textColor || "#eef1f6",
     "--widget-scale": String(settings.textScale || 1),
     background: `radial-gradient(120% 90% at 0% 0%, ${accentGlow} 0%, ${accentMid} 42%, transparent 72%), linear-gradient(160deg, ${baseDark} 0%, ${deepDark} 100%)`,
-    boxShadow: `0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 ${hexToRgba(settings.accentColor, 0.3)}`,
+    boxShadow: `inset 0 1px 0 ${hexToRgba(settings.accentColor, 0.3)}`,
   } as React.CSSProperties;
 
   return (

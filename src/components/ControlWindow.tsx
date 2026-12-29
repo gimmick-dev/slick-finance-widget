@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   disable as disableAutostart,
@@ -40,7 +41,11 @@ import {
   type WidgetSettings,
 } from "../types";
 
-const QUICK_SYMBOLS = ["VWRP.L", "ETH-GBP"];
+const QUICK_SYMBOLS = [
+  { label: "S&P 500", symbol: "^GSPC" },
+  { label: "NVIDIA", symbol: "NVDA" },
+  { label: "BTC", symbol: "BTC-USD" },
+];
 const ACCENT_PRESETS = ["#3b82f6", "#34d399", "#fbbf24", "#f87171", "#a78bfa"];
 const CURRENCY_PRESETS = ["", "USD", "EUR", "GBP"];
 const ALL_CURRENCIES = [
@@ -93,22 +98,40 @@ async function spawnWidgetWindow(
     return;
   }
 
-  new WebviewWindow(widget.id, {
+  const width = Math.max(160, widget.width || DEFAULT_WIDTH);
+  const height = Math.max(96, widget.height || DEFAULT_HEIGHT);
+  const x = widget.x ?? 120;
+  const y = widget.y ?? 120;
+
+  const win = new WebviewWindow(widget.id, {
     url: `/?widget=1&symbol=${encodeURIComponent(widget.symbol)}`,
     title: widget.symbol,
-    width: Math.max(160, widget.width || DEFAULT_WIDTH),
-    height: Math.max(96, widget.height || DEFAULT_HEIGHT),
+    width,
+    height,
     minWidth: 160,
     minHeight: 96,
-    x: widget.x ?? 120,
-    y: widget.y ?? 120,
+    x,
+    y,
     decorations: false,
     transparent: true,
     alwaysOnTop: widget.alwaysOnTop,
     skipTaskbar: true,
     resizable: true,
-    shadow: true,
+    shadow: false,
     focus,
+  });
+
+  // Explicitly re-apply saved logical size then position after window creation on Windows
+  win.once("tauri://created", () => {
+    void (async () => {
+      try {
+        await win.setSize(new LogicalSize(width, height));
+        await win.setPosition(new LogicalPosition(x, y));
+        await win.setAlwaysOnTop(widget.alwaysOnTop);
+      } catch {
+        // Ignore transient window creation errors
+      }
+    })();
   });
 }
 
@@ -121,7 +144,7 @@ export function ControlWindow() {
     DEFAULT_APP_SETTINGS
   );
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
-  const [alertSymbol, setAlertSymbol] = useState("VWRP.L");
+  const [alertSymbol, setAlertSymbol] = useState("");
   const [alertDirection, setAlertDirection] =
     useState<AlertDirection>("above");
   const [alertTarget, setAlertTarget] = useState("");
@@ -145,11 +168,9 @@ export function ControlWindow() {
     let disposed = false;
 
     void loadWidgets()
-      .then(async (saved) => {
-        if (disposed) return;
-        setWidgets(saved);
-        for (const widget of saved) {
-          await spawnWidgetWindow(widget, false);
+      .then((saved) => {
+        if (!disposed) {
+          setWidgets(saved);
         }
       })
       .catch((err) => {
@@ -171,11 +192,34 @@ export function ControlWindow() {
     void Promise.all([
       loadSettings().catch(() => DEFAULT_APP_SETTINGS),
       isAutostartEnabled().catch(() => false),
-    ]).then(([saved, autoEnabled]) => {
+    ]).then(async ([saved, autoEnabled]) => {
+      if (disposed) return;
+
+      let effectiveAuto = autoEnabled;
+      if (!saved.autostartInitialized) {
+        if (!autoEnabled) {
+          try {
+            await enableAutostart();
+            effectiveAuto = true;
+          } catch {
+            // Keep real state if OS rejects autostart registration
+          }
+        }
+        const initialized: AppSettings = {
+          lockAllWidgets: saved.lockAllWidgets,
+          startWithComputer: effectiveAuto,
+          autostartInitialized: true,
+        };
+        await saveSettings(initialized).catch(() => {});
+        if (!disposed) setAppSettings(initialized);
+        return;
+      }
+
       if (!disposed) {
         setAppSettings({
           lockAllWidgets: saved.lockAllWidgets,
-          startWithComputer: autoEnabled,
+          startWithComputer: effectiveAuto,
+          autostartInitialized: true,
         });
       }
     });
@@ -431,6 +475,7 @@ export function ControlWindow() {
       const next: AppSettings = {
         ...appSettings,
         startWithComputer: target,
+        autostartInitialized: true,
       };
       await saveSettings(next);
       setAppSettings(next);
@@ -632,14 +677,14 @@ export function ControlWindow() {
           </form>
 
           <div className="quick-row">
-            {QUICK_SYMBOLS.map((sym) => (
+            {QUICK_SYMBOLS.map((item) => (
               <button
-                key={sym}
+                key={item.symbol}
                 type="button"
                 className="secondary-btn"
-                onClick={() => void addWidget(sym)}
+                onClick={() => void addWidget(item.symbol)}
               >
-                + {sym}
+                + {item.label}
               </button>
             ))}
           </div>

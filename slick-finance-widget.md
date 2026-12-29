@@ -47,7 +47,7 @@
    **7a. Window and tray**
    - Main window defaults to 1200x675 (16:9), minimum 960x540, using the width with a multi-column layout. Fit smaller screens.
    - Widgets don't appear in the taskbar; the app lives in the tray. Closing the main window hides it to the tray. Widgets stay on the desktop until removed. Tray has Open and Quit.
-   - "Start with the computer" is off by default, with a toggle.
+   - "Start with the computer" is on by default, with a toggle.
 
    **7b. Look**
    - Dark gradient on the main window and widgets, with a polished, modern "vibecoded" style (soft glow, rounded corners).
